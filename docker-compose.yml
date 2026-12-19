@@ -1,0 +1,44 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ap4-postgres
+    environment:
+      POSTGRES_DB: event_sourcing_accounts_db
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: "1234"
+    ports:
+      - "5432:5432"
+    volumes:
+      - ap4-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin -d event_sourcing_accounts_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  pgadmin:
+    image: dpage/pgadmin4:8
+    container_name: ap4-pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@ap4.local
+      PGADMIN_DEFAULT_PASSWORD: admin
+    ports:
+      - "8088:80"
+    depends_on:
+      postgres:
+        condition: service_healthy
+  axon-server:
+    image: axoniq/axonserver:2024.2.3
+    container_name: ap4-axon-server
+    hostname: axon-server
+    ports:
+      - "8024:8024"
+      - "8124:8124"
+    environment:
+      AXONIQ_AXONSERVER_STANDALONE: "true"
+    volumes:
+      - ap4-axon-data:/axonserver/data
+      - ap4-axon-events:/axonserver/events
+volumes:
+  ap4-postgres-data:
+  ap4-axon-data:
+  ap4-axon-events:
