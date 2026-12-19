@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Banque CQRS — AP4</title>
+  <style>
+    :root { color-scheme: light; font-family: Inter, system-ui, Segoe UI, sans-serif; background:#f4f6fb; color:#172033; }
+    body { margin:0 auto; max-width:980px; padding:32px 20px 64px; }
+    h1 { margin-bottom:6px; } .sub { color:#5d6880; margin-top:0; }
+    section { background:white; border:1px solid #e2e7f0; border-radius:12px; padding:20px; margin:18px 0; box-shadow:0 3px 12px #1720330a; }
+    h2 { margin-top:0; font-size:1.15rem; } form { display:flex; gap:10px; flex-wrap:wrap; align-items:end; }
+    label { display:grid; gap:5px; font-size:.88rem; color:#526078; } input,select,button { font:inherit; padding:9px 11px; border:1px solid #cdd5e3; border-radius:8px; }
+    input { min-width:150px; } button { border:0; background:#2457d6; color:white; cursor:pointer; } button.secondary { background:#526078; }
+    #status { min-height:24px; color:#2457d6; white-space:pre-wrap; } pre { overflow:auto; background:#111827; color:#dcfce7; border-radius:9px; padding:14px; max-height:280px; }
+    ul { padding-left:20px; } .inline { flex:1; min-width:250px; }
+  </style>
+</head>
+<body>
+  <h1>Gestion des comptes bancaires</h1>
+  <p class="sub">Démonstration CQRS, Event Sourcing et notifications SSE — Activité pratique 4</p>
+  <p id="status" role="status"></p>
+
+  <section>
+    <h2>Créer un compte</h2>
+    <form id="create-form">
+      <label>Solde initial<input name="initialBalance" type="number" min="0" step="0.01" value="50000" required></label>
+      <label>Devise<input name="currency" value="MAD" maxlength="3" required></label>
+      <button>Créer et activer</button>
+    </form>
+  </section>
+
+  <section>
+    <h2>Opérations du compte</h2>
+    <form id="operation-form">
+      <label class="inline">Identifiant du compte<input id="accountId" required placeholder="Coller l’identifiant du compte"></label>
+      <label>Montant<input id="amount" type="number" min="0.01" step="0.01" value="1000" required></label>
+      <label>Devise<input id="currency" value="MAD" maxlength="3" required></label>
+      <button type="button" data-kind="credit">Créditer</button>
+      <button type="button" data-kind="debit" class="secondary">Débiter</button>
+      <button type="button" id="watch" class="secondary">Suivre en direct</button>
+      <button type="button" id="refresh" class="secondary">Recharger les opérations</button>
+    </form>
+    <pre id="operations">Aucune opération affichée.</pre>
+  </section>
+
+  <section>
+    <h2>Comptes projetés (Query Side)</h2>
+    <button id="accounts">Afficher les comptes</button>
+    <pre id="account-list">Cliquez pour consulter la projection JPA.</pre>
+  </section>
+
+  <script>
+    const statusNode = document.querySelector('#status');
+    const operationsNode = document.querySelector('#operations');
+    let eventSource;
+    const accountId = () => document.querySelector('#accountId').value.trim();
+    const currency = () => document.querySelector('#currency').value.trim().toUpperCase();
+    async function request(url, options = {}) {
+      const response = await fetch(url, options);
+      const body = await response.text();
+      if (!response.ok) throw new Error(body || `HTTP ${response.status}`);
+      return body;
+    }
+    document.querySelector('#create-form').addEventListener('submit', async event => {
+      event.preventDefault();
+      const form = new FormData(event.currentTarget);
+      try {
+        const id = await request('/commands/account/add', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({initialBalance:Number(form.get('initialBalance')), currency:form.get('currency')}) });
+        document.querySelector('#accountId').value = id;
+        statusNode.textContent = `Compte créé et activé : ${id}`;
+      } catch (error) { statusNode.textContent = error.message; }
+    });
+    document.querySelectorAll('[data-kind]').forEach(button => button.addEventListener('click', async () => {
+      try {
+        await request(`/commands/account/${button.dataset.kind}`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({accountId:accountId(), amount:Number(document.querySelector('#amount').value), currency:currency()}) });
+        statusNode.textContent = `Commande ${button.dataset.kind} envoyée.`;
+      } catch (error) { statusNode.textContent = error.message; }
+    }));
+    document.querySelector('#watch').addEventListener('click', () => {
+      if (!accountId()) { statusNode.textContent = 'Saisissez un identifiant de compte.'; return; }
+      eventSource?.close();
+      eventSource = new EventSource(`/queries/account/${encodeURIComponent(accountId())}/watch`);
+      eventSource.onopen = () => statusNode.textContent = 'Suivi SSE connecté.';
+      eventSource.onmessage = event => {
+        const operation = JSON.parse(event.data);
+        if (operation.id) operationsNode.textContent = `${JSON.stringify(operation, null, 2)}\n\n${operationsNode.textContent}`;
+      };
+      eventSource.onerror = () => statusNode.textContent = 'Connexion SSE interrompue; reconnexion automatique en cours.';
+    });
+    document.querySelector('#refresh').addEventListener('click', async () => {
+      try { operationsNode.textContent = await request(`/queries/account/${encodeURIComponent(accountId())}/operations`); }
+      catch (error) { statusNode.textContent = error.message; }
+    });
+    document.querySelector('#accounts').addEventListener('click', async () => {
+      try { document.querySelector('#account-list').textContent = await request('/queries/accounts'); }
+      catch (error) { statusNode.textContent = error.message; }
+    });
+  </script>
+</body>
+</html>
